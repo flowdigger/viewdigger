@@ -95,13 +95,15 @@ export function GraphView(p: GraphViewProps) {
             if (!l || l.points.length < 2) return null;
             const hi = p.highlightEdges?.has(e.id);
             const sel = p.selected === e.id;
+            const back = l.back;
             return (
               <g key={e.id} opacity={dim && !hi && !sel ? 0.08 : 1}>
                 <path
                   d={line(l.points) ?? ""}
                   fill="none"
                   stroke={sel ? "#000" : hi ? "#222" : "#99a"}
-                  strokeWidth={Math.min(6, 1 + Math.log2(e.supportCount)) * (sel ? 1.5 : 1)}
+                  strokeWidth={(back ? 1 : Math.min(6, 1 + Math.log2(e.supportCount))) * (sel ? 1.5 : 1)}
+                  strokeDasharray={back ? "4 3" : undefined}
                   markerEnd="url(#arrow)"
                 />
                 <path

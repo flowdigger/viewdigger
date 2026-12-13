@@ -9,6 +9,7 @@ export interface PlacedNode {
 }
 export interface PlacedEdge {
   id: string;
+  back?: boolean;
   points: { x: number; y: number }[];
 }
 export interface Layout {
@@ -32,6 +33,51 @@ export function signature(p: Projection): string {
   return (
     p.nodes.map((n) => n.id).join("\u0001") + "\u0002" + p.edges.map((e) => e.id).join("\u0001")
   );
+}
+
+/**
+ * DFS from inputs; reverse postorder gives a node order in which exactly the
+ * cycle-closing (back) edges point backwards.
+ */
+export function orderAndBackEdges(p: Projection) {
+  const out = new Map<string, string[]>();
+  const hasIn = new Set<string>();
+  for (const n of p.nodes) out.set(n.id, []);
+  for (const e of p.edges) {
+    out.get(e.source)!.push(e.target);
+    hasIn.add(e.target);
+  }
+  for (const l of out.values()) l.sort();
+  const rank = (g: string) => (g === "raw-input" ? 0 : g === "reference-input" ? 1 : 2);
+  const starts = [...p.nodes]
+    .sort((a, b) => Number(hasIn.has(a.id)) - Number(hasIn.has(b.id)) || rank(a.group) - rank(b.group) || a.id.localeCompare(b.id))
+    .map((n) => n.id);
+  const state = new Map<string, 1 | 2>();
+  const post: string[] = [];
+  for (const root of starts) {
+    if (state.has(root)) continue;
+    state.set(root, 1);
+    const work = [{ v: root, i: 0 }];
+    while (work.length) {
+      const f = work[work.length - 1];
+      const nb = out.get(f.v)!;
+      if (f.i < nb.length) {
+        const w = nb[f.i++];
+        if (!state.has(w)) {
+          state.set(w, 1);
+          work.push({ v: w, i: 0 });
+        }
+      } else {
+        state.set(f.v, 2);
+        post.push(f.v);
+        work.pop();
+      }
+    }
+  }
+  const order = post.reverse();
+  const pos = new Map(order.map((id, i) => [id, i]));
+  const back = new Set(p.edges.filter((e) => pos.get(e.source)! >= pos.get(e.target)!).map((e) => e.id));
+  return { order, back };
 }
 
 const cache = new Map<string, Layout>();
@@ -61,7 +107,9 @@ export async function layoutProjection(p: Projection, elk: ElkLike): Promise<Lay
 export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
   const hasIn = new Set(p.edges.map((e) => e.target));
   const hasOut = new Set(p.edges.map((e) => e.source));
-  const children = p.nodes.map((n) => {
+  const { order, back } = orderAndBackEdges(p);
+  const byId = new Map(p.nodes.map((n) => [n.id, n]));
+  const children = order.map((id) => byId.get(id)!).map((n) => {
     const { w, h } = nodeSize(n.label, n.kind);
     const c = constraintFor(n.group, hasIn.has(n.id), hasOut.has(n.id));
     return {
@@ -79,11 +127,23 @@ export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
       "org.eclipse.elk.randomSeed": "1",
       "org.eclipse.elk.spacing.nodeNode": "12",
       "org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers": "80",
-      "org.eclipse.elk.layered.cycleBreaking.strategy": "GREEDY",
+      "org.eclipse.elk.layered.cycleBreaking.strategy": "MODEL_ORDER",
       "org.eclipse.elk.edgeRouting": "POLYLINE",
     },
     children,
-    edges: p.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
+    edges: p.edges.map((e) => {
+      const w = back.has(e.id) ? "0" : "1";
+      return {
+        id: e.id,
+        sources: [e.source],
+        targets: [e.target],
+        layoutOptions: {
+          "org.eclipse.elk.layered.priority.direction": w,
+          "org.eclipse.elk.layered.priority.shortness": w,
+          "org.eclipse.elk.layered.priority.straightness": w,
+        },
+      };
+    }),
   });
   return {
     engine: "elk",
@@ -93,7 +153,7 @@ export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
     edges: (g.edges ?? []).map((e: any) => {
       const s = e.sections?.[0];
       const pts = s ? [s.startPoint, ...(s.bendPoints ?? []), s.endPoint] : [];
-      return { id: e.id, points: pts };
+      return { id: e.id, points: pts, back: back.has(e.id) };
     }),
   };
 }
