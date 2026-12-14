@@ -3,9 +3,13 @@ import * as d3 from "d3";
 import type { Layout } from "./layout";
 import type { Projection } from "./projection";
 import { aggregateColor } from "./color";
+import { boxLines } from "./boxText";
+import { routeEdges } from "./route";
+import type { Theme } from "./theme";
 
 export interface GraphViewProps {
   projection: Projection;
+  theme: Theme;
   layout: Layout;
   colors: Map<string, string>;
   selected: string | null;
@@ -32,7 +36,6 @@ export function GraphView(p: GraphViewProps) {
   const gRef = useRef<SVGGElement>(null);
   const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown>>();
   const placed = useMemo(() => new Map(p.layout.nodes.map((n) => [n.id, n])), [p.layout]);
-  const edgeLayout = useMemo(() => new Map(p.layout.edges.map((e) => [e.id, e])), [p.layout]);
 
   useEffect(() => {
     const svg = d3.select(p.svgRef.current!);
@@ -75,56 +78,29 @@ export function GraphView(p: GraphViewProps) {
     p.controlsRef.current = { zoomIn: by(1.5), zoomOut: by(1 / 1.5), fit };
   }, [fit, p.controlsRef, p.svgRef]);
 
-  const line = d3
-    .line<{ x: number; y: number }>()
-    .x((d) => d.x)
-    .y((d) => d.y);
   const dim = p.highlightNodes !== null;
-  const ids = new Set(p.projection.edges.map((e) => e.id));
   const label = new Map(p.projection.nodes.map((n) => [n.id, n.label]));
-  /** Antiparallel pairs are shifted apart perpendicular to their direction so both stay visible. */
-  const shifted = (e: { id: string; source: string; target: string }, pts: { x: number; y: number }[]) => {
-    if (!ids.has(`${e.target}>${e.source}`)) return pts;
-    const a = pts[0];
-    const b = pts[pts.length - 1];
-    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const k = 5;
-    const dx = (-(b.y - a.y) / len) * k;
-    const dy = ((b.x - a.x) / len) * k;
-    return pts.map((q) => ({ x: q.x + dx, y: q.y + dy }));
-  };
+  const routes = useMemo(() => routeEdges(p.projection.edges, p.layout, p.theme), [p.projection, p.layout, p.theme]);
+  const isOn = (id: string) => p.selected === id || !!p.highlightEdges?.has(id);
+  const edges = [...p.projection.edges].sort((x, y) => Number(isOn(x.id)) - Number(isOn(y.id)));
 
   return (
     <svg ref={p.svgRef} className="graph" role="img" aria-label="Lineage graph" onClick={() => p.onSelect(null)}>
-      <defs>
-        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M0,0L10,5L0,10z" fill="#667" />
-        </marker>
-      </defs>
       <g ref={gRef}>
         <g className="edges">
-          {p.projection.edges.map((e) => {
-            const l = edgeLayout.get(e.id);
-            if (!l || l.points.length < 2) return null;
-            const pts = shifted(e, l.points);
-            const hi = p.highlightEdges?.has(e.id);
+          {edges.map((e) => {
+            const r = routes.get(e.id);
+            if (!r) return null;
+            const hi = !!p.highlightEdges?.has(e.id);
             const sel = p.selected === e.id;
-            const back = l.back;
+            const cls = ["edge", r.back && "back", hi && "hi", sel && "selected", dim && !hi && !sel && "dim"];
             return (
-              <g key={e.id} opacity={dim && !hi && !sel ? 0.08 : 1}>
+              <g key={e.id} className={cls.filter(Boolean).join(" ")}>
+                <path className="edge-line" d={r.d} strokeWidth={r.width} />
+                <path className="edge-arrow" d={r.arrow} />
                 <path
-                  d={line(pts) ?? ""}
-                  fill="none"
-                  stroke={sel ? "#000" : hi ? "#222" : "#99a"}
-                  strokeWidth={(back ? 1 : Math.min(6, 1 + Math.log2(e.supportCount))) * (sel ? 1.5 : 1)}
-                  strokeDasharray={back ? "4 3" : undefined}
-                  markerEnd="url(#arrow)"
-                />
-                <path
-                  d={line(pts) ?? ""}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={10}
+                  className="edge-hit"
+                  d={r.d}
                   tabIndex={0}
                   role="button"
                   aria-label={`${label.get(e.source)} to ${label.get(e.target)}, ${e.edgeCount} edges, ${e.supportCount} supports`}
@@ -142,15 +118,19 @@ export function GraphView(p: GraphViewProps) {
             const fill = aggregateColor(n.members, p.colors);
             const sel = p.selected === n.id;
             const hi = p.highlightNodes?.has(n.id);
-            const label = n.kind === "node" ? n.label : `${n.label}${n.kind === "group" ? ` (${n.members.length})` : ""}`;
+            const isBox = n.kind !== "node";
+            const name = isBox ? `${n.label} (${n.members.length})` : n.label;
+            const maxChars = Math.floor((pl.w - p.theme.boxPadX) / p.theme.charWidth);
+            const lines = isBox ? boxLines(n.preview, n.members.length, maxChars) : [];
+            const ink = textColor(fill);
             return (
               <g
                 key={n.id}
+                className={["node", `kind-${n.kind}`, sel && "selected", dim && !hi && !sel && "dim"].filter(Boolean).join(" ")}
                 transform={`translate(${pl.x},${pl.y})`}
-                opacity={dim && !hi && !sel ? 0.15 : 1}
                 tabIndex={0}
                 role="button"
-                aria-label={`${n.kind} ${label}`}
+                aria-label={`${n.kind} ${name}`}
                 onClick={(ev) => (ev.stopPropagation(), p.onSelect(n.id))}
                 onDoubleClick={(ev) => (ev.stopPropagation(), p.onExpand(n.id))}
                 onKeyDown={(ev) => {
@@ -158,18 +138,31 @@ export function GraphView(p: GraphViewProps) {
                   if (ev.key === "e") p.onExpand(n.id);
                 }}
               >
-                <rect
-                  width={pl.w}
-                  height={pl.h}
-                  rx={n.kind === "node" ? 3 : 8}
-                  fill={fill}
-                  stroke={sel ? "#000" : "#fff"}
-                  strokeWidth={sel ? 3 : 1}
-                  strokeDasharray={n.kind === "scc" ? "5 3" : undefined}
-                />
-                <text x={pl.w / 2} y={pl.h / 2} textAnchor="middle" dominantBaseline="central" fontSize={11} fill={textColor(fill)}>
-                  {label.length > 44 ? label.slice(0, 43) + "…" : label}
-                </text>
+                <title>{name}</title>
+                <rect width={pl.w} height={pl.h} rx={isBox ? p.theme.groupRadius : p.theme.nodeRadius} fill={fill} />
+                {isBox ? (
+                  <>
+                    <text className="count" x={p.theme.countInset} y={p.theme.groupHeaderHeight / 2 + 2} dominantBaseline="central" fill={ink}>
+                      {n.members.length}
+                    </text>
+                    {lines.map((ln, i) => (
+                      <text
+                        key={i}
+                        x={pl.w / 2}
+                        y={p.theme.groupHeaderHeight + (pl.h - p.theme.groupHeaderHeight) / 2 + (i - (lines.length - 1) / 2) * p.theme.groupLineHeight}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={ink}
+                      >
+                        {ln}
+                      </text>
+                    ))}
+                  </>
+                ) : (
+                  <text x={pl.w / 2} y={pl.h / 2} textAnchor="middle" dominantBaseline="central" fill={ink}>
+                    {name.length > 44 ? name.slice(0, 43) + "…" : name}
+                  </text>
+                )}
               </g>
             );
           })}

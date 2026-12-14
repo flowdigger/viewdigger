@@ -6,6 +6,7 @@ import ELK from "elkjs/lib/elk-api";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import { layoutProjection, type Layout } from "./layout";
 import { GraphView, type ViewControls } from "./GraphView";
+import { readTheme } from "./theme";
 import { Details } from "./Details";
 import { download, exportPdf, exportSvg } from "./export";
 
@@ -39,6 +40,7 @@ export function App() {
     if (url) fetch(url).then((r) => r.text()).then(load).catch((e) => setError(String(e)));
   }, []);
 
+  const theme = useMemo(readTheme, []);
   const colors = useMemo(() => (data ? nodeColors(data) : new Map<string, string>()), [data]);
   const projection = useMemo(() => (data ? project(data, exp) : null), [data, exp]);
 
@@ -48,7 +50,7 @@ export function App() {
       elkRef.current = new ELK({ workerUrl: elkWorkerUrl });
     const mine = ++seq.current;
     setBusy(true);
-    layoutProjection(projection, elkRef.current)
+    layoutProjection(projection, elkRef.current, theme)
       .then((l) => {
         if (mine !== seq.current) return;
         setLayout(l);
@@ -132,6 +134,7 @@ export function App() {
         {data && projection && layout ? (
           <GraphView
             projection={projection}
+            theme={theme}
             layout={layout}
             colors={colors}
             selected={selected}

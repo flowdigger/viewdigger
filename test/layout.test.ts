@@ -52,7 +52,7 @@ describe.skipIf(!existsSync(REAL))("layout on real data", () => {
 
   it("stacks disjoint components vertically without overlap", () => {
     const p = {
-      nodes: ["a", "b", "c", "d", "e"].map((id) => ({ id, kind: "node" as const, label: id, group: "intermediate" as const, members: [id] })),
+      nodes: ["a", "b", "c", "d", "e"].map((id) => ({ id, kind: "node" as const, label: id, group: "intermediate" as const, members: [id], preview: [id] })),
       edges: [
         { id: "a>b", source: "a", target: "b", edgeCount: 1, supportCount: 1, underlying: [] },
         { id: "c>d", source: "c", target: "d", edgeCount: 1, supportCount: 1, underlying: [] },

@@ -1,4 +1,6 @@
-import type { Projection } from "./projection";
+import { boxLines } from "./boxText";
+import type { Projection, VisibleNode } from "./projection";
+import { DEFAULT_THEME, type Theme } from "./theme";
 
 export interface PlacedNode {
   id: string;
@@ -24,9 +26,29 @@ export interface ElkLike {
   layout(graph: any): Promise<any>;
 }
 
-export function nodeSize(label: string, kind: string) {
-  const w = Math.max(kind === "node" ? 110 : 170, Math.min(300, label.length * 6.6 + 24));
-  return { w, h: kind === "node" ? 26 : 44 };
+/** Box size from caption lines and the number of edge attachment slots (largest side). */
+export function nodeSize(n: VisibleNode, t: Theme = DEFAULT_THEME, degree = 0) {
+  const slots = Math.min(t.boxMaxHeight, (degree + 1) * t.slotSpacing);
+  if (n.kind === "node") {
+    const w = Math.max(t.nodeMinWidth, Math.min(t.boxMaxWidth, n.label.length * t.charWidth + t.boxPadX));
+    return { w, h: Math.max(t.nodeHeight, slots) };
+  }
+  const lines = boxLines(n.preview, n.members.length);
+  const longest = Math.max(0, ...lines.map((x) => x.length));
+  const w = Math.max(t.groupMinWidth, Math.min(t.boxMaxWidth, longest * t.charWidth + t.boxPadX));
+  return { w, h: Math.max(t.groupHeaderHeight + lines.length * t.groupLineHeight + t.groupPadBottom, slots) };
+}
+
+function degrees(p: Projection) {
+  const deg = new Map<string, number>();
+  const inn = new Map<string, number>();
+  const out = new Map<string, number>();
+  for (const e of p.edges) {
+    inn.set(e.target, (inn.get(e.target) ?? 0) + 1);
+    out.set(e.source, (out.get(e.source) ?? 0) + 1);
+  }
+  for (const n of p.nodes) deg.set(n.id, Math.max(inn.get(n.id) ?? 0, out.get(n.id) ?? 0));
+  return deg;
 }
 
 export function signature(p: Projection): string {
@@ -115,27 +137,28 @@ function constraintFor(group: string, hasIn: boolean, hasOut: boolean): string |
 }
 
 /** ELK layered layout on the (already condensed) projection. Deterministic and cached. */
-export async function layoutProjection(p: Projection, elk: ElkLike): Promise<Layout> {
+export async function layoutProjection(p: Projection, elk: ElkLike, theme: Theme = DEFAULT_THEME): Promise<Layout> {
   const key = signature(p);
   const hit = cache.get(key);
   if (hit) return hit;
   let result: Layout;
   try {
-    result = await elkLayout(p, elk);
+    result = await elkLayout(p, elk, theme);
   } catch {
-    result = forceLayout(p);
+    result = forceLayout(p, theme);
   }
   cache.set(key, result);
   return result;
 }
 
-export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
+export async function elkLayout(p: Projection, elk: ElkLike, theme: Theme = DEFAULT_THEME): Promise<Layout> {
+  const deg = degrees(p);
   const hasIn = new Set(p.edges.map((e) => e.target));
   const hasOut = new Set(p.edges.map((e) => e.source));
   const { order, back } = orderAndBackEdges(p);
   const byId = new Map(p.nodes.map((n) => [n.id, n]));
   const children = order.map((id) => byId.get(id)!).map((n) => {
-    const { w, h } = nodeSize(n.label, n.kind);
+    const { w, h } = nodeSize(n, theme, deg.get(n.id));
     const c = constraintFor(n.group, hasIn.has(n.id), hasOut.has(n.id));
     return {
       id: n.id,
@@ -231,7 +254,8 @@ export function stackComponents(p: Projection, l: Layout, gap = 40): Layout {
 }
 
 /** Deterministic fallback: columns by BFS-free role/group, evenly stacked. */
-export function forceLayout(p: Projection): Layout {
+export function forceLayout(p: Projection, theme: Theme = DEFAULT_THEME): Layout {
+  const deg = degrees(p);
   const col: Record<string, number> = {
     "raw-input": 0,
     "reference-input": 0,
@@ -241,7 +265,7 @@ export function forceLayout(p: Projection): Layout {
   const rows = [0, 0, 0];
   const nodes: PlacedNode[] = [];
   for (const n of p.nodes) {
-    const { w, h } = nodeSize(n.label, n.kind);
+    const { w, h } = nodeSize(n, theme, deg.get(n.id));
     const c = col[n.group] ?? 1;
     nodes.push({ id: n.id, x: c * 360, y: rows[c], w, h });
     rows[c] += h + 12;
