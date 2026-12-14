@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Journey } from "./journey";
 import type { Model } from "./projection";
 
@@ -12,7 +12,6 @@ export interface JourneyPick {
 export function PickButtons({ id, pick }: { id: string; pick: JourneyPick }) {
   return (
     <span className="pick">
-      <button title="Start a new journey here" onClick={() => pick.setStart(id)}>Start</button>
       <button title="Add as another start" onClick={() => pick.addStart(id)}>+Start</button>
       <button title="Add as journey end" onClick={() => pick.addEnd(id)}>+End</button>
     </span>
@@ -21,6 +20,8 @@ export function PickButtons({ id, pick }: { id: string; pick: JourneyPick }) {
 
 export function NodeSearch({ model, pick, onFocus }: { model: Model; pick: JourneyPick; onFocus(id: string): void }) {
   const [q, setQ] = useState("");
+  const shift = useRef(false);
+  const done = () => { if (!shift.current) setQ(""); };
   const hits = useMemo(() => {
     const s = q.trim().toLowerCase();
     if (s.length < 2) return [];
@@ -42,13 +43,12 @@ export function NodeSearch({ model, pick, onFocus }: { model: Model; pick: Journ
       {hits.length > 0 && (
         <ul role="listbox">
           {hits.map((n) => (
-            <li key={n.id}>
-              <span title={n.qualifiedName}>{n.label}</span>
-              <button onClick={() => (onFocus(n.id), setQ(""))}>Go</button>
+            <li key={n.id} onClickCapture={(e) => { shift.current = e.shiftKey; }}>
+              <span title={n.qualifiedName} onClick={() => (onFocus(n.id), setQ(""))}>{n.label}</span>
               <PickButtons id={n.id} pick={{
-                setStart: (x) => (pick.setStart(x), setQ("")),
-                addStart: (x) => (pick.addStart(x), setQ("")),
-                addEnd: (x) => (pick.addEnd(x), setQ("")),
+                setStart: (x) => (pick.setStart(x), done()),
+                addStart: (x) => (pick.addStart(x), done()),
+                addEnd: (x) => (pick.addEnd(x), done()),
               }} />
             </li>
           ))}
