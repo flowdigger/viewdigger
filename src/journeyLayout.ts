@@ -100,12 +100,21 @@ export function layoutJourney(
     preds.get(tg)!.push(s);
   }
   const index = new Map<string, number>();
+  // Tie-break that untangles context arcs: upper start nodes get the group further west, upper end nodes further east.
+  const groupX = (n: string) => {
+    const r = repOf.get(n);
+    const b = r && overview.nodes.find((o) => o.id === r);
+    return b ? b.x + b.w / 2 : 0;
+  };
+  const startSet = new Set(j.starts);
+  const endSet = new Set(j.ends);
+  const arcKey = (n: string) => (startSet.has(n) ? groupX(n) : endSet.has(n) ? -groupX(n) : 0);
   for (const col of cols) {
     const key = (n: string) => {
       const ps = preds.get(n)!.filter((p) => index.has(p));
       return ps.length ? ps.reduce((a, p) => a + index.get(p)!, 0) / ps.length : Infinity;
     };
-    col.sort((a, b) => key(a) - key(b) || visit.get(a)! - visit.get(b)!);
+    col.sort((a, b) => key(a) - key(b) || arcKey(a) - arcKey(b) || visit.get(a)! - visit.get(b)!);
     col.forEach((n, i) => index.set(n, i));
   }
 
@@ -219,34 +228,49 @@ export function layoutJourney(
    * Context arcs stay out of the rows: they leave the node sideways (start: west, end: east) into the
    * column gutter, run down the gutter to the strip bottom, then curve to the overview box below.
    */
-  const lane = new Map<string, number>();
+  const MARGIN = t.journeyColGap / 2 + 8; // clear of the black gutter lines at colGap/2
+  const LANE = t.slotSpacing * 2;
+  const split = Math.min(t.journeyGap / 3, 24);
+  // Within a column the upper node takes the outermost lane, so lanes never cross lower nodes' stubs.
+  const laneOf = new Map<string, number>();
+  for (const [kind, ids] of [["start", j.starts], ["end", j.ends]] as const) {
+    const byLayer = new Map<number, string[]>();
+    for (const id of ids) {
+      const n = at.get(id);
+      if (n) (byLayer.get(n.layer) ?? byLayer.set(n.layer, []).get(n.layer)!).push(id);
+    }
+    for (const list of byLayer.values()) {
+      list.sort((x, y) => at.get(y)!.y - at.get(x)!.y);
+      list.forEach((id, i) => laneOf.set(`${kind}|${id}`, i));
+    }
+  }
   const arc = (kind: "start" | "end", id: string) => {
     const n = at.get(id);
     const rep = repOf.get(id);
     const r = rep && placed.get(rep);
     if (!n || !r) return;
-    const laneKey = `${kind}|${n.layer}`;
-    const k = lane.get(laneKey) ?? 0;
-    lane.set(laneKey, k + 1);
+    const k = laneOf.get(`${kind}|${id}`) ?? 0;
     const dir = kind === "start" ? -1 : 1;
     const sideX = kind === "start" ? n.x : n.x + n.w;
-    const gx = sideX + dir * (t.journeyColGap / 4 + k * t.slotSpacing * 2);
+    const gx = sideX + dir * (MARGIN + k * LANE);
     const cy = n.y + n.h / 2;
     const top = { x: r.x + r.w / 2, y: r.y + offsetY };
-    const lift = Math.max(t.journeyGap / 2, (top.y - height) / 2);
+    const splitY = height + split;
+    const m = split / 2;
     const leg: Pt[] = [{ x: sideX, y: cy }, { x: gx, y: cy }, { x: gx, y: height }];
     if (kind === "end") {
-      const c2 = { x: top.x, y: top.y - lift };
+      // Merge into the shared trunk right below the strip.
       const end = { x: top.x, y: top.y - L / 2 };
       arcs.push({
         id: `end:${id}`,
         kind,
         node: id,
         rep: rep!,
-        d: `${roundedPath(leg, t.cornerRadius)}C${gx},${height + lift} ${c2.x},${c2.y} ${end.x},${end.y}`,
-        arrow: arrowHead(top, c2, L, t.arrowWidthRatio),
+        d: `${roundedPath(leg, t.cornerRadius)}C${gx},${height + m} ${top.x},${splitY - m} ${top.x},${splitY}L${end.x},${end.y}`,
+        arrow: arrowHead(top, { x: top.x, y: top.y - 10 }, L, t.arrowWidthRatio),
       });
     } else {
+      // Shared trunk leaves the group and only fans out just below the strip.
       const rev = [...leg].reverse();
       rev[rev.length - 1] = { x: sideX - L / 2, y: cy };
       arcs.push({
@@ -254,7 +278,7 @@ export function layoutJourney(
         kind,
         node: id,
         rep: rep!,
-        d: `M${top.x},${top.y}C${top.x},${top.y - lift} ${gx},${height + lift} ${gx},${height}${roundedPath(rev, t.cornerRadius).replace(/^M[^LQ]+/, "")}`,
+        d: `M${top.x},${top.y}L${top.x},${splitY}C${top.x},${splitY - m} ${gx},${height + m} ${gx},${height}${roundedPath(rev, t.cornerRadius).replace(/^M[^LQ]+/, "")}`,
         arrow: arrowHead({ x: sideX, y: cy }, { x: gx, y: cy }, L, t.arrowWidthRatio),
       });
     }

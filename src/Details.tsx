@@ -76,10 +76,11 @@ export function Details(p: DetailsProps) {
         <h3>{n.label}</h3>
         <p className="muted">{n.id}</p>
         <p>{GROUP_LABEL[group]} · {n.kind}{n.components.length ? ` · ${n.components.join(", ")}` : ""}</p>
-        <p>
-          {!journeyId && <button onClick={() => p.onCollapse(group)}>Collapse {GROUP_LABEL[group]}</button>}
+        <div className="row">
+          <span>{n.label}</span>
           <PickButtons id={n.id} pick={p.pick} />
-        </p>
+        </div>
+        {!journeyId && <p><button onClick={() => p.onCollapse(group)}>Collapse {GROUP_LABEL[group]}</button></p>}
         {alt && (
           <div className="alternatives">
             <h4>Alternatives</h4>
@@ -88,13 +89,13 @@ export function Details(p: DetailsProps) {
               alt[dir].length ? (
                 <div key={dir}>
                   <p className="muted">{dir === "next" ? "Other next hops" : "Other inputs"} ({alt[dir].length})</p>
-                  <ul>
+                  <div className="rows">
                     {alt[dir].slice(0, MAX).map((o) => (
-                      <li key={o}>
-                        {byId.get(o)?.label} <button onClick={() => p.onDetour?.(o)}>Add detour</button>
-                      </li>
+                      <div className="row" key={o}>
+                        <span>{byId.get(o)?.label}</span> <button onClick={() => p.onDetour?.(o)}>Add detour</button>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 </div>
               ) : null,
             )}
@@ -106,8 +107,10 @@ export function Details(p: DetailsProps) {
             {model[dir].get(n.id)!.slice(0, MAX).map((o) => (
               <details key={o}>
                 <summary>{byId.get(o)?.label}</summary>
-                <button onClick={() => p.onFocus(o)}>Go to</button>
-                <PickButtons id={o} pick={p.pick} />
+                <div className="row">
+                  <button onClick={() => p.onFocus(o)}>Go to</button>
+                  <PickButtons id={o} pick={p.pick} />
+                </div>
                 {dir === "inn" ? <Supports model={model} a={o} b={n.id} /> : <Supports model={model} a={n.id} b={o} />}
               </details>
             ))}
@@ -123,14 +126,15 @@ export function Details(p: DetailsProps) {
       <h3>{node.label}</h3>
       <p>{node.members.length} members</p>
       <p><button onClick={() => p.onExpand(node.id)}>Expand {expandId}</button></p>
-      <ul>
+      <div className="rows">
         {node.members.slice(0, MAX).map((m) => (
-          <li key={m}>
-            {byId.get(m)?.label} <PickButtons id={m} pick={p.pick} />
-          </li>
+          <div className="row" key={m}>
+            <span>{byId.get(m)?.label}</span>
+            <PickButtons id={m} pick={p.pick} />
+          </div>
         ))}
-        {node.members.length > MAX && <li className="muted">… {node.members.length - MAX} more</li>}
-      </ul>
+        {node.members.length > MAX && <div className="muted">… {node.members.length - MAX} more</div>}
+      </div>
     </aside>
   );
 }

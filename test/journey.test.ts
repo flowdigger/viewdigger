@@ -142,6 +142,15 @@ describe("journey layout", () => {
     expect(start.d.startsWith(`M50,${L.offsetY}`)).toBe(true);
     expect(L.totalHeight).toBe(L.offsetY + overview.height);
   });
+
+  it("start arcs sit west of the black gutter lines and share a trunk below the strip", () => {
+    const start = L.arcs.find((a) => a.kind === "start")!;
+    const n = L.nodes.find((x) => x.id === start.node)!;
+    const gutter = n.x - DEFAULT_THEME.journeyColGap / 2;
+    const xs = [...start.d.matchAll(/(-?\d+(?:\.\d+)?),/g)].map((x) => Number(x[1]));
+    expect(Math.min(...xs)).toBeLessThan(gutter);
+    expect(start.d).toMatch(/^M[\d.]+,[\d.]+L/);
+  });
 });
 
 describe.skipIf(!existsSync(REAL))("journey on real data", () => {
