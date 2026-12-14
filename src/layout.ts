@@ -26,17 +26,21 @@ export interface ElkLike {
   layout(graph: any): Promise<any>;
 }
 
+/** A group or SCC with a single member renders as a plain node. */
+export const isBox = (n: VisibleNode) => n.kind !== "node" && n.members.length > 1;
+export const nodeName = (n: VisibleNode) => (n.kind !== "node" && n.members.length === 1 ? n.preview[0] : n.label);
+
 /** Box size from caption lines and the number of edge attachment slots (largest side). */
 export function nodeSize(n: VisibleNode, t: Theme = DEFAULT_THEME, degree = 0) {
   const slots = Math.min(t.boxMaxHeight, (degree + 1) * t.slotSpacing);
-  if (n.kind === "node") {
-    const w = Math.max(t.nodeMinWidth, Math.min(t.boxMaxWidth, n.label.length * t.charWidth + t.boxPadX));
+  if (!isBox(n)) {
+    const w = Math.max(t.nodeMinWidth, Math.min(t.boxMaxWidth, nodeName(n).length * t.charWidth + t.boxPadX));
     return { w, h: Math.max(t.nodeHeight, slots) };
   }
   const lines = boxLines(n.preview, n.members.length);
   const longest = Math.max(0, ...lines.map((x) => x.length));
   const w = Math.max(t.groupMinWidth, Math.min(t.boxMaxWidth, longest * t.charWidth + t.boxPadX));
-  return { w, h: Math.max(t.groupHeaderHeight + lines.length * t.groupLineHeight + t.groupPadBottom, slots) };
+  return { w, h: Math.max(lines.length * t.groupLineHeight + 2 * t.groupPadBottom, slots) };
 }
 
 function degrees(p: Projection) {

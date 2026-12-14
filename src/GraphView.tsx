@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as d3 from "d3";
-import type { Layout } from "./layout";
+import { isBox, nodeName, type Layout } from "./layout";
 import type { Projection } from "./projection";
 import { aggregateColor } from "./color";
 import { boxLines } from "./boxText";
@@ -118,10 +118,10 @@ export function GraphView(p: GraphViewProps) {
             const fill = aggregateColor(n.members, p.colors);
             const sel = p.selected === n.id;
             const hi = p.highlightNodes?.has(n.id);
-            const isBox = n.kind !== "node";
-            const name = isBox ? `${n.label} (${n.members.length})` : n.label;
+            const box = isBox(n);
+            const name = box ? `${n.label} (${n.members.length})` : nodeName(n);
             const maxChars = Math.floor((pl.w - p.theme.boxPadX) / p.theme.charWidth);
-            const lines = isBox ? boxLines(n.preview, n.members.length, maxChars) : [];
+            const lines = box ? boxLines(n.preview, n.members.length, maxChars) : [];
             const ink = textColor(fill);
             return (
               <g
@@ -139,8 +139,8 @@ export function GraphView(p: GraphViewProps) {
                 }}
               >
                 <title>{name}</title>
-                <rect width={pl.w} height={pl.h} rx={isBox ? p.theme.groupRadius : p.theme.nodeRadius} fill={fill} />
-                {isBox ? (
+                <rect width={pl.w} height={pl.h} rx={box ? p.theme.groupRadius : p.theme.nodeRadius} fill={fill} />
+                {box ? (
                   <>
                     <text className="count" x={p.theme.countInset} y={p.theme.groupHeaderHeight / 2 + 2} dominantBaseline="central" fill={ink}>
                       {n.members.length}
@@ -149,7 +149,7 @@ export function GraphView(p: GraphViewProps) {
                       <text
                         key={i}
                         x={pl.w / 2}
-                        y={p.theme.groupHeaderHeight + (pl.h - p.theme.groupHeaderHeight) / 2 + (i - (lines.length - 1) / 2) * p.theme.groupLineHeight}
+                        y={pl.h / 2 + (i - (lines.length - 1) / 2) * p.theme.groupLineHeight}
                         textAnchor="middle"
                         dominantBaseline="central"
                         fill={ink}

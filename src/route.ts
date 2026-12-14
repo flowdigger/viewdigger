@@ -65,54 +65,123 @@ export function routeEdges(edges: VisibleEdge[], layout: Layout, t: Theme = DEFA
   const usable = edges.filter((e) => nodes.has(e.source) && nodes.has(e.target) && placed.has(e.id));
 
   const width = new Map(usable.map((e) => [e.id, strokeWidth(e, !!placed.get(e.id)!.back, t)]));
-  const outs = new Map<string, VisibleEdge[]>();
-  const ins = new Map<string, VisibleEdge[]>();
-  for (const e of usable) {
-    (outs.get(e.source) ?? outs.set(e.source, []).get(e.source)!).push(e);
-    (ins.get(e.target) ?? ins.set(e.target, []).get(e.target)!).push(e);
-  }
-  const otherY = (id: string) => {
-    const n = nodes.get(id)!;
-    return n.y + n.h / 2;
+  const cx = (id: string) => nodes.get(id)!.x + nodes.get(id)!.w / 2;
+  const cy = (id: string) => nodes.get(id)!.y + nodes.get(id)!.h / 2;
+  /** Edges toward a node on their left leave the west side and enter the east side; others east to west. */
+  const forward = (e: VisibleEdge) => cx(e.target) >= cx(e.source);
+
+  // Attachment slots per (node, side), shared by outgoing and incoming edges using that side.
+  type End = { key: number; id: string; end: "out" | "in" };
+  const bySide = new Map<string, End[]>();
+  const push = (node: string, side: "E" | "W", v: End) => {
+    const k = `${node}|${side}`;
+    (bySide.get(k) ?? bySide.set(k, []).get(k)!).push(v);
   };
-  const srcY = new Map<string, number>();
-  const tgtY = new Map<string, number>();
-  for (const [id, list] of outs) {
-    const ys = slotOffsets(nodes.get(id)!, list.map((e) => otherY(e.target)));
-    list.forEach((e, i) => srcY.set(e.id, ys[i]));
+  /** Slope of the first leg leaving the side: up-going edges sort first so legs fan out without crossing. */
+  const slope = (node: string, side: "E" | "W", p: Pt) => {
+    const n = nodes.get(node)!;
+    const sx = side === "E" ? n.x + n.w : n.x;
+    return (p.y - (n.y + n.h / 2)) / (Math.abs(p.x - sx) + 1);
+  };
+  for (const e of usable) {
+    const f = forward(e);
+    const pts = placed.get(e.id)!.points;
+    const bends = f ? pts.slice(1, -1) : [];
+    const first = bends[0] ?? { x: cx(e.target), y: cy(e.target) };
+    const last = bends[bends.length - 1] ?? { x: cx(e.source), y: cy(e.source) };
+    const so = f ? "E" : "W";
+    const ti = f ? "W" : "E";
+    push(e.source, so, { key: slope(e.source, so, first), id: e.id, end: "out" });
+    push(e.target, ti, { key: slope(e.target, ti, last), id: e.id, end: "in" });
   }
-  for (const [id, list] of ins) {
-    const ys = slotOffsets(nodes.get(id)!, list.map((e) => otherY(e.source)));
-    list.forEach((e, i) => tgtY.set(e.id, ys[i]));
+  const slot = new Map<string, number>();
+  const assign = (k: string, list: End[]) => {
+    const ys = slotOffsets({ y: nodes.get(k.split("|")[0])!.y, h: nodes.get(k.split("|")[0])!.h }, list.map((_, i) => i));
+    list.forEach((v, i) => slot.set(`${v.id}|${v.end}`, ys[i]));
+  };
+  for (const [k, list] of bySide) {
+    list.sort((p, q) => p.key - q.key || (p.id < q.id ? -1 : 1));
+    assign(k, list);
+  }
+  const maxArrowIn = new Map<string, number>();
+  for (const e of usable)
+    maxArrowIn.set(e.target, Math.max(maxArrowIn.get(e.target) ?? 0, arrowLength(width.get(e.id)!, t)));
+
+  const polyline = (e: VisibleEdge) => {
+    const l = placed.get(e.id)!;
+    const s = nodes.get(e.source)!;
+    const tg = nodes.get(e.target)!;
+    const L = arrowLength(width.get(e.id)!, t);
+    const f = forward(e);
+    const dir = f ? 1 : -1;
+    const stubIn = Math.max(t.stubMin, 2 * maxArrowIn.get(e.target)!);
+    const sx = f ? s.x + s.w : s.x;
+    const sy = slot.get(`${e.id}|out`)!;
+    const tx = f ? tg.x : tg.x + tg.w;
+    const ty = slot.get(`${e.id}|in`)!;
+    const a = { x: sx + dir * t.stubMin, y: sy };
+    const b = { x: tx - dir * stubIn, y: ty };
+    const bends = f ? l.points.slice(1, -1) : [];
+    const mx = (a.x + b.x) / 2;
+    const mid = bends.length ? bends : [{ x: mx, y: a.y }, { x: mx, y: b.y }];
+    return { pts: [{ x: sx, y: sy }, a, ...mid, b, { x: tx - (dir * L) / 2, y: ty }], tx, ty, dir, L };
+  };
+
+  // Refinement: swap adjacent slots on a side while that removes crossings between the two edges.
+  const pl = (e: VisibleEdge) => polyline(e).pts;
+  const byId = new Map(usable.map((e) => [e.id, e]));
+  for (let pass = 0, changed = true; changed && pass < 5; pass++) {
+    changed = false;
+    for (const list of bySide.values()) {
+      for (let i = 0; i + 1 < list.length; i++) {
+        const [p, q] = [list[i], list[i + 1]];
+        const before = crossings(pl(byId.get(p.id)!), pl(byId.get(q.id)!));
+        if (before === 0) continue;
+        const ka = `${p.id}|${p.end}`;
+        const kb = `${q.id}|${q.end}`;
+        [list[i], list[i + 1]] = [q, p];
+        const sa = slot.get(ka)!;
+        slot.set(ka, slot.get(kb)!);
+        slot.set(kb, sa);
+        if (crossings(pl(byId.get(p.id)!), pl(byId.get(q.id)!)) < before) changed = true;
+        else {
+          [list[i], list[i + 1]] = [p, q];
+          slot.set(kb, slot.get(ka)!);
+          slot.set(ka, sa);
+        }
+      }
+    }
   }
 
   const result = new Map<string, RoutedEdge>();
   for (const e of usable) {
-    const l = placed.get(e.id)!;
-    const s = nodes.get(e.source)!;
-    const tg = nodes.get(e.target)!;
-    const w = width.get(e.id)!;
-    const L = arrowLength(w, t);
-    const maxArrowIn = Math.max(...ins.get(e.target)!.map((x) => arrowLength(width.get(x.id)!, t)));
-    const stubIn = Math.max(t.stubMin, 2 * maxArrowIn);
-    const stubOut = t.stubMin;
-
-    const sx = s.x + s.w;
-    const sy = srcY.get(e.id)!;
-    const tx = tg.x;
-    const ty = tgtY.get(e.id)!;
-    const a = { x: sx + stubOut, y: sy };
-    const b = { x: tx - stubIn, y: ty };
-    const bends = l.points.slice(1, -1);
-    const mid = bends.length ? bends : [{ x: (a.x + b.x) / 2, y: a.y }, { x: (a.x + b.x) / 2, y: b.y }];
-    const pts = [{ x: sx, y: sy }, a, ...mid, b, { x: tx - L / 2, y: ty }];
+    const { pts, tx, ty, dir, L } = polyline(e);
+    const hw = (L * t.arrowWidthRatio) / 2;
     result.set(e.id, {
       id: e.id,
-      back: !!l.back,
+      back: !!placed.get(e.id)!.back,
       d: roundedPath(pts, t.cornerRadius),
-      arrow: `M${tx},${ty}L${tx - L},${ty - (L * t.arrowWidthRatio) / 2}L${tx - L},${ty + (L * t.arrowWidthRatio) / 2}Z`,
-      width: w,
+      arrow: `M${tx},${ty}L${tx - dir * L},${ty - hw}L${tx - dir * L},${ty + hw}Z`,
+      width: width.get(e.id)!,
     });
   }
   return result;
+}
+
+function ccw(a: Pt, b: Pt, c: Pt) {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/** Number of proper segment intersections between two polylines. */
+export function crossings(p: Pt[], q: Pt[]): number {
+  let n = 0;
+  for (let i = 0; i + 1 < p.length; i++)
+    for (let j = 0; j + 1 < q.length; j++) {
+      const d1 = ccw(p[i], p[i + 1], q[j]);
+      const d2 = ccw(p[i], p[i + 1], q[j + 1]);
+      const d3 = ccw(q[j], q[j + 1], p[i]);
+      const d4 = ccw(q[j], q[j + 1], p[i + 1]);
+      if (d1 * d2 < 0 && d3 * d4 < 0) n++;
+    }
+  return n;
 }
