@@ -1,5 +1,7 @@
 import type { Model, Projection } from "./projection";
 import { edgeKey, GROUP_LABEL, type GroupId } from "./projection";
+import { PickButtons, type JourneyPick } from "./JourneyBar";
+import { JOURNEY_PREFIX } from "./GraphView";
 
 const MAX = 150;
 
@@ -11,6 +13,10 @@ export interface DetailsProps {
   onExpand(id: string): void;
   onCollapse(id: string): void;
   onFocus(id: string): void;
+  pick: JourneyPick;
+  /** Present while a journey is shown: off-journey neighbours that stay on a start → end route. */
+  alternatives?: (id: string) => { next: string[]; prev: string[] };
+  onDetour?(id: string): void;
 }
 
 function Supports({ model, a, b }: { model: Model; a: string; b: string }) {
@@ -41,7 +47,7 @@ export function Details(p: DetailsProps) {
     return (
       <aside className="details">
         <h3>Edge</h3>
-        <p>{edge.source} → {edge.target}</p>
+        <p>{projection.nodes.find((n) => n.id === edge.source)?.label} → {projection.nodes.find((n) => n.id === edge.target)?.label}</p>
         <p>{edge.edgeCount} underlying edges · {edge.supportCount} supports</p>
         {edge.underlying.slice(0, MAX).map((k) => {
           const [s, t] = k.split(">");
@@ -57,11 +63,13 @@ export function Details(p: DetailsProps) {
     );
   }
 
-  const node = projection.nodes.find((n) => n.id === selected);
-  if (!node) return <aside className="details" />;
   const byId = new Map(model.graph.nodes.map((n) => [n.id, n]));
-  if (node.kind === "node") {
-    const n = byId.get(node.id)!;
+  const journeyId = selected.startsWith(JOURNEY_PREFIX) ? selected.slice(JOURNEY_PREFIX.length) : null;
+  const node = journeyId ? null : projection.nodes.find((n) => n.id === selected);
+  if (journeyId || node?.kind === "node") {
+    const id = journeyId ?? node!.id;
+    const n = byId.get(id)!;
+    const alt = journeyId && p.alternatives?.(id);
     const group = model.groupOf.get(n.id)!;
     return (
       <aside className="details">
@@ -69,8 +77,29 @@ export function Details(p: DetailsProps) {
         <p className="muted">{n.id}</p>
         <p>{GROUP_LABEL[group]} · {n.kind}{n.components.length ? ` · ${n.components.join(", ")}` : ""}</p>
         <p>
-          <button onClick={() => p.onCollapse(group)}>Collapse {GROUP_LABEL[group]}</button>
+          {!journeyId && <button onClick={() => p.onCollapse(group)}>Collapse {GROUP_LABEL[group]}</button>}
+          <PickButtons id={n.id} pick={p.pick} />
         </p>
+        {alt && (
+          <div className="alternatives">
+            <h4>Alternatives</h4>
+            {!alt.next.length && !alt.prev.length && <p className="muted">No other on-route neighbours.</p>}
+            {(["prev", "next"] as const).map((dir) =>
+              alt[dir].length ? (
+                <div key={dir}>
+                  <p className="muted">{dir === "next" ? "Other next hops" : "Other inputs"} ({alt[dir].length})</p>
+                  <ul>
+                    {alt[dir].slice(0, MAX).map((o) => (
+                      <li key={o}>
+                        {byId.get(o)?.label} <button onClick={() => p.onDetour?.(o)}>Add detour</button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null,
+            )}
+          </div>
+        )}
         {(["inn", "out"] as const).map((dir) => (
           <div key={dir}>
             <h4>{dir === "inn" ? "Inputs" : "Outputs"}</h4>
@@ -78,6 +107,7 @@ export function Details(p: DetailsProps) {
               <details key={o}>
                 <summary>{byId.get(o)?.label}</summary>
                 <button onClick={() => p.onFocus(o)}>Go to</button>
+                <PickButtons id={o} pick={p.pick} />
                 {dir === "inn" ? <Supports model={model} a={o} b={n.id} /> : <Supports model={model} a={n.id} b={o} />}
               </details>
             ))}
@@ -86,6 +116,7 @@ export function Details(p: DetailsProps) {
       </aside>
     );
   }
+  if (!node) return <aside className="details" />;
   const expandId = node.kind === "group" ? (node.group as GroupId) : node.id.replace(/^scc:/, "");
   return (
     <aside className="details">
@@ -93,7 +124,11 @@ export function Details(p: DetailsProps) {
       <p>{node.members.length} members</p>
       <p><button onClick={() => p.onExpand(node.id)}>Expand {expandId}</button></p>
       <ul>
-        {node.members.slice(0, MAX).map((m) => <li key={m}>{byId.get(m)?.label}</li>)}
+        {node.members.slice(0, MAX).map((m) => (
+          <li key={m}>
+            {byId.get(m)?.label} <PickButtons id={m} pick={p.pick} />
+          </li>
+        ))}
         {node.members.length > MAX && <li className="muted">… {node.members.length - MAX} more</li>}
       </ul>
     </aside>

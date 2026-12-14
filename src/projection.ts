@@ -86,6 +86,8 @@ export interface VisibleNode {
   label: string;
   group: GroupId;
   members: string[];
+  /** Sorted labels of up to the first 3 members, for box captions. */
+  preview: string[];
   side?: string;
 }
 
@@ -112,6 +114,7 @@ export interface Expansion {
 
 export interface Model {
   graph: NavGraph;
+  labelOf: Map<string, string>;
   sccs: Scc[];
   sccOf: Map<string, Scc>;
   groupOf: Map<string, GroupId>;
@@ -149,15 +152,16 @@ export function buildModel(graph: NavGraph): Model {
     inn.get(e.target)!.push(e.source);
     supportsByEdge.set(edgeKey(e.source, e.target), e.support);
   }
-  return { graph, sccs, sccOf, groupOf, sideOf, out, inn, supportsByEdge };
+  const labelOf = new Map(graph.nodes.map((n) => [n.id, n.label]));
+  return { graph, labelOf, sccs, sccOf, groupOf, sideOf, out, inn, supportsByEdge };
 }
 
 export function project(m: Model, exp: Expansion): Projection {
   const rep = new Map<string, string>();
   const nodes = new Map<string, VisibleNode>();
-  const add = (id: string, v: Omit<VisibleNode, "id" | "members">, member: string) => {
+  const add = (id: string, v: Omit<VisibleNode, "id" | "members" | "preview">, member: string) => {
     let n = nodes.get(id);
-    if (!n) nodes.set(id, (n = { id, ...v, members: [] }));
+    if (!n) nodes.set(id, (n = { id, ...v, members: [], preview: [] }));
     n.members.push(member);
     rep.set(member, id);
   };
@@ -182,6 +186,8 @@ export function project(m: Model, exp: Expansion): Projection {
     }
     add(n.id, { kind: "node", label: n.label, group, side: m.sideOf.get(n.id) }, n.id);
   }
+  for (const n of nodes.values())
+    n.preview = n.members.map((x) => m.labelOf.get(x)!).sort().slice(0, 3);
   const agg = new Map<string, VisibleEdge>();
   let internalEdges = 0;
   for (const e of m.graph.edges) {

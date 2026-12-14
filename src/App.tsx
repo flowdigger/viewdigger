@@ -6,8 +6,13 @@ import ELK from "elkjs/lib/elk-api";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import { layoutProjection, type Layout } from "./layout";
 import { GraphView, type ViewControls } from "./GraphView";
+import { readTheme } from "./theme";
 import { Details } from "./Details";
 import { download, exportPdf, exportSvg } from "./export";
+import { alternatives, buildJourney, corridor } from "./journey";
+import { layoutJourney } from "./journeyLayout";
+import { JourneyBar, NodeSearch, type JourneyPick } from "./JourneyBar";
+import { JOURNEY_PREFIX } from "./GraphView";
 
 export function App() {
   const [error, setError] = useState<string | null>(null);
@@ -16,6 +21,11 @@ export function App() {
   const [layout, setLayout] = useState<Layout | null>(null);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [starts, setStarts] = useState<string[]>([]);
+  const [ends, setEnds] = useState<string[]>([]);
+  const [detours, setDetours] = useState<string[]>([]);
+  const [step, setStep] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const controlsRef = useRef<ViewControls | null>(null);
   const elkRef = useRef<InstanceType<typeof ELK>>();
@@ -27,6 +37,11 @@ export function App() {
       setData(model);
       setExp({ groups: new Set(), sccs: new Set() });
       setSelected(null);
+      setStarts([]);
+      setEnds([]);
+      setDetours([]);
+      setStep(null);
+      setPlaying(false);
       setError(null);
     } catch (e) {
       setData(null);
@@ -39,6 +54,7 @@ export function App() {
     if (url) fetch(url).then((r) => r.text()).then(load).catch((e) => setError(String(e)));
   }, []);
 
+  const theme = useMemo(readTheme, []);
   const colors = useMemo(() => (data ? nodeColors(data) : new Map<string, string>()), [data]);
   const projection = useMemo(() => (data ? project(data, exp) : null), [data, exp]);
 
@@ -48,7 +64,7 @@ export function App() {
       elkRef.current = new ELK({ workerUrl: elkWorkerUrl });
     const mine = ++seq.current;
     setBusy(true);
-    layoutProjection(projection, elkRef.current)
+    layoutProjection(projection, elkRef.current, theme)
       .then((l) => {
         if (mine !== seq.current) return;
         setLayout(l);
@@ -89,6 +105,58 @@ export function App() {
     return { nodes, edges };
   }, [data, projection, selected, repOf]);
 
+  const journey = useMemo(
+    () => (data && starts.length ? buildJourney(data, starts, ends, detours) : null),
+    [data, starts, ends, detours],
+  );
+  const jLayout = useMemo(
+    () => (data && journey && layout ? layoutJourney(journey, data, layout, repOf, theme) : null),
+    [data, journey, layout, repOf, theme],
+  );
+  const route = useMemo(() => (data && journey ? corridor(data, starts, ends) : null), [data, journey, starts, ends]);
+  const totalW = jLayout ? jLayout.totalWidth : layout?.width ?? 0;
+  const totalH = jLayout ? jLayout.totalHeight : layout?.height ?? 0;
+
+  useEffect(() => {
+    if (!playing || !jLayout || !journey) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const id = window.setTimeout(() => {
+      const next = step === null || step >= journey.layers - 1 ? 0 : step + 1;
+      setStep(next);
+      const row = jLayout.rows.find((r) => next >= r.firstLayer && next <= r.lastLayer);
+      if (row) controlsRef.current?.focus({ x: 0, y: row.y - theme.journeyRowGap / 2, w: jLayout.width, h: row.h + theme.journeyRowGap });
+      if (next >= journey.layers - 1) setPlaying(false);
+    }, step === null || reduce ? 0 : theme.journeyPlayMs);
+    return () => window.clearTimeout(id);
+  }, [playing, step, jLayout, journey, theme]);
+
+  const resetPlay = () => (setStep(null), setPlaying(false));
+  const uniq = (xs: string[], x: string) => (xs.includes(x) ? xs : [...xs, x]);
+  const pick: JourneyPick = {
+    setStart: (id) => (setStarts([id]), setDetours([]), resetPlay()),
+    addStart: (id) => (setStarts((xs) => uniq(xs, id)), resetPlay()),
+    addEnd: (id) => {
+      if (!starts.length) return setError("Pick a start first (Start), then add ends.");
+      setEnds((xs) => uniq(xs, id));
+      resetPlay();
+    },
+  };
+  const removeFromJourney = (kind: "start" | "end" | "via", id: string) => {
+    const drop = (xs: string[]) => xs.filter((x) => x !== id);
+    if (kind === "start") setStarts(drop);
+    else if (kind === "end") setEnds(drop);
+    else setDetours(drop);
+    if (selected === JOURNEY_PREFIX + id) setSelected(null);
+    resetPlay();
+  };
+  const clearJourney = () => {
+    setStarts([]);
+    setEnds([]);
+    setDetours([]);
+    resetPlay();
+    if (selected?.startsWith(JOURNEY_PREFIX)) setSelected(null);
+  };
+
   const expand = (id: string) => {
     if (id.startsWith("group:")) setExp((e) => ({ ...e, groups: new Set(e.groups).add(id.slice(6)) }));
     else if (id.startsWith("scc:")) setExp((e) => ({ ...e, sccs: new Set(e.sccs).add(id.slice(4)) }));
@@ -117,8 +185,12 @@ export function App() {
             <button onClick={() => setExp({ groups: new Set(), sccs: new Set() })}>Collapse all</button>
             <button onClick={() => setExp((e) => ({ ...e, groups: new Set(GROUP_ORDER) }))}>Expand groups</button>
             <button onClick={allOpen}>Expand all</button>
-            <button disabled={!layout} onClick={() => layout && download(`${data.graph.flow}.svg`, exportSvg(svgRef.current!, layout.width, layout.height), "image/svg+xml")}>Export SVG</button>
-            <button disabled={!layout} onClick={() => layout && exportPdf(svgRef.current!, layout.width, layout.height).then((b) => download(`${data.graph.flow}.pdf`, b, "application/pdf")).catch((e) => setError(`PDF export failed: ${String(e)}`))}>Export PDF</button>
+            <NodeSearch model={data} pick={pick} onFocus={(id) => {
+              const r = repOf.get(id);
+              if (r) setSelected(r);
+            }} />
+            <button disabled={!layout} onClick={() => layout && download(`${data.graph.flow}.svg`, exportSvg(svgRef.current!, totalW, totalH), "image/svg+xml")}>Export SVG</button>
+            <button disabled={!layout} onClick={() => layout && exportPdf(svgRef.current!, totalW, totalH).then((b) => download(`${data.graph.flow}.pdf`, b, "application/pdf")).catch((e) => setError(`PDF export failed: ${String(e)}`))}>Export PDF</button>
             <span className="muted">
               {data.graph.flow} · {data.graph.nodes.length} nodes · {data.graph.edges.length} edges · {data.sccs.length} SCCs
               {projection && ` · showing ${projection.nodes.length} / ${projection.edges.length}`}
@@ -127,11 +199,30 @@ export function App() {
           </>
         )}
       </header>
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <div className="error" role="alert" onClick={() => setError(null)}>{error}</div>}
+      {data && (
+        <JourneyBar
+          model={data}
+          journey={journey}
+          starts={starts}
+          ends={ends}
+          detours={detours}
+          playing={playing}
+          onRemove={removeFromJourney}
+          onPlay={() => {
+            if (playing) return setPlaying(false);
+            if (step !== null && journey && step >= journey.layers - 1) setStep(null);
+            setPlaying(true);
+          }}
+          onFit={() => (resetPlay(), controlsRef.current?.fitJourney())}
+          onClear={clearJourney}
+        />
+      )}
       <main>
         {data && projection && layout ? (
           <GraphView
             projection={projection}
+            theme={theme}
             layout={layout}
             colors={colors}
             selected={selected}
@@ -141,6 +232,9 @@ export function App() {
             onExpand={expand}
             svgRef={svgRef}
             controlsRef={controlsRef}
+            journey={ends.length ? jLayout : null}
+            journeyStep={step}
+            labelOf={data.labelOf}
           />
         ) : (
           <div className="empty">{data ? "Laying out…" : "Drop or open a navigation JSON file (publishers/<name>/navigation/json)."}</div>
@@ -161,8 +255,16 @@ export function App() {
             onExpand={expand}
             onCollapse={collapse}
             onFocus={(id) => {
+              if (journey?.nodes.includes(id) && ends.length) return setSelected(JOURNEY_PREFIX + id);
               const r = repOf.get(id);
               if (r) setSelected(r);
+            }}
+            pick={pick}
+            alternatives={journey && route && ends.length ? (id) => alternatives(data, journey, id, route) : undefined}
+            onDetour={(id) => {
+              setDetours((xs) => uniq(xs, id));
+              setSelected(JOURNEY_PREFIX + id);
+              resetPlay();
             }}
           />
         )}

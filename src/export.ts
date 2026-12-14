@@ -1,14 +1,28 @@
+const BAKED = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "font-family", "font-size"];
+
+/** Copies computed CSS onto the clone, since the standalone SVG has no stylesheet. */
+function bakeStyles(live: Element, clone: Element) {
+  const cs = getComputedStyle(live);
+  const css = BAKED.map((k) => [k, cs.getPropertyValue(k)] as const)
+    .filter(([k, v]) => v && !(k === "opacity" && v === "1"))
+    .map(([k, v]) => `${k}:${v}`)
+    .join(";");
+  if (css) clone.setAttribute("style", css);
+  [...live.children].forEach((c, i) => bakeStyles(c, clone.children[i]));
+}
+
 /** Standalone SVG: clones the live graph, drops interactivity, embeds minimal style. */
 export function exportSvg(svg: SVGSVGElement, width: number, height: number): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
+  bakeStyles(svg, clone);
   const g = clone.querySelector("g")!;
   g.removeAttribute("transform");
   clone.querySelectorAll("[tabindex]").forEach((el) => {
     el.removeAttribute("tabindex");
     el.removeAttribute("role");
   });
-  clone.querySelectorAll('path[stroke="transparent"]').forEach((el) => el.remove());
-  clone.removeAttribute("class");
+  clone.querySelectorAll('.edge-hit').forEach((el) => el.remove());
+  clone.querySelectorAll("[class]").forEach((el) => el.removeAttribute("class"));
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("viewBox", `0 0 ${Math.ceil(width)} ${Math.ceil(height)}`);
   clone.setAttribute("width", String(Math.ceil(width)));
