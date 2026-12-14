@@ -37,6 +37,20 @@
   --count-inset:6px;
   --font-size-node:11px;
   --font-size-count:10px;
+  /* journey */
+  --journey-gap:70px;
+  --journey-col-gap:48px;
+  --journey-row-gap:56px;
+  --journey-node-gap:10px;
+  --journey-node-width:170px;
+  --journey-min-row-width:900px;
+  --journey-play-ms:700;
+  --journey-edge-color:#333;
+  --journey-wrap-color:#888;
+  --context-arc-color:#0090ff;
+  --context-dim-opacity:0.35;
+  --journey-pending-opacity:0.2;
+  --journey-bg:#f6f8fc;
 }
 html,body,#root{height:100%;margin:0;font:13px system-ui,sans-serif}
 .app{display:flex;flex-direction:column;height:100%}
@@ -79,3 +93,31 @@ main{position:relative}
 .node.dim{opacity:var(--node-dim-opacity)}
 .node text{font-family:system-ui,sans-serif;font-size:var(--font-size-node);pointer-events:none}
 .node text.count{font-size:var(--font-size-count)}
+
+/* journey strip */
+.overview.context-dim{opacity:var(--context-dim-opacity)}
+.journey-bg{fill:var(--journey-bg);stroke:none}
+.jedge .edge-line{stroke:var(--journey-edge-color)}
+.jedge .edge-arrow{fill:var(--journey-edge-color)}
+.jedge-wrap .edge-line{stroke:var(--journey-wrap-color)}
+.jedge-wrap .edge-arrow{fill:var(--journey-wrap-color)}
+.jedge.back .edge-line{stroke-dasharray:var(--dash-back)}
+.jedge.pending,.jnode.pending{opacity:var(--journey-pending-opacity)}
+.jnode-start rect,.jnode-end rect{stroke:var(--context-arc-color);stroke-width:2px}
+.jnode.current rect{stroke:var(--selection-color);stroke-width:var(--selection-stroke-width)}
+.jnode{transition:opacity 200ms}
+.arc-line{fill:none;stroke:var(--context-arc-color);stroke-width:1.5px;stroke-dasharray:6 4;pointer-events:none}
+.arc-arrow{fill:var(--context-arc-color);pointer-events:none}
+.journey-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:4px 10px;background:#eef3fb;border-bottom:1px solid #dde}
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:10px;padding:1px 4px 1px 8px;color:#fff;font-size:12px}
+.chip.start{background:#c04a00}
+.chip.end{background:#5a1bd0}
+.chip.via{background:#556}
+.chip button{border:none;background:transparent;color:inherit;padding:0 4px;cursor:pointer}
+.search{position:relative}
+.search input{width:220px;padding:3px 6px;border:1px solid #bbb;border-radius:4px}
+.search ul{position:absolute;z-index:5;top:100%;left:0;margin:2px 0 0;padding:0;list-style:none;background:#fff;border:1px solid #ccd;border-radius:4px;max-height:320px;overflow:auto;min-width:380px;box-shadow:0 2px 8px #0002}
+.search li{display:flex;gap:4px;align-items:center;padding:2px 6px}
+.search li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search li button,.pick button{padding:0 5px;font-size:11px}
+.pick{display:inline-flex;gap:3px;margin-left:4px}

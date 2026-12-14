@@ -21,6 +21,13 @@ export interface Theme {
   groupLineHeight: number;
   groupPadBottom: number;
   countInset: number;
+  journeyGap: number;
+  journeyColGap: number;
+  journeyRowGap: number;
+  journeyNodeGap: number;
+  journeyNodeWidth: number;
+  journeyMinRowWidth: number;
+  journeyPlayMs: number;
 }
 
 export const THEME_VARS: Record<keyof Theme, string> = {
@@ -45,6 +52,13 @@ export const THEME_VARS: Record<keyof Theme, string> = {
   groupLineHeight: "--group-line-height",
   groupPadBottom: "--group-pad-bottom",
   countInset: "--count-inset",
+  journeyGap: "--journey-gap",
+  journeyColGap: "--journey-col-gap",
+  journeyRowGap: "--journey-row-gap",
+  journeyNodeGap: "--journey-node-gap",
+  journeyNodeWidth: "--journey-node-width",
+  journeyMinRowWidth: "--journey-min-row-width",
+  journeyPlayMs: "--journey-play-ms",
 };
 
 /** Used outside the browser (tests); a test keeps these equal to styles.css. */
@@ -70,6 +84,13 @@ export const DEFAULT_THEME: Theme = {
   groupLineHeight: 14,
   groupPadBottom: 6,
   countInset: 6,
+  journeyGap: 70,
+  journeyColGap: 48,
+  journeyRowGap: 56,
+  journeyNodeGap: 10,
+  journeyNodeWidth: 170,
+  journeyMinRowWidth: 900,
+  journeyPlayMs: 700,
 };
 
 export function readTheme(): Theme {

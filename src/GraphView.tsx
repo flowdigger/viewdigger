@@ -6,6 +6,7 @@ import { aggregateColor } from "./color";
 import { boxLines } from "./boxText";
 import { routeEdges } from "./route";
 import type { Theme } from "./theme";
+import type { JourneyLayout } from "./journeyLayout";
 
 export interface GraphViewProps {
   projection: Projection;
@@ -19,12 +20,20 @@ export interface GraphViewProps {
   onExpand(id: string): void;
   svgRef: React.RefObject<SVGSVGElement>;
   controlsRef?: React.MutableRefObject<ViewControls | null>;
+  journey?: JourneyLayout | null;
+  /** Play position: layers <= step are revealed; null shows everything. */
+  journeyStep?: number | null;
+  labelOf?: Map<string, string>;
 }
+
+export const JOURNEY_PREFIX = "j:";
 
 export interface ViewControls {
   zoomIn(): void;
   zoomOut(): void;
   fit(): void;
+  fitJourney(): void;
+  focus(r: { x: number; y: number; w: number; h: number }): void;
 }
 
 function textColor(bg: string) {
@@ -51,32 +60,44 @@ export function GraphView(p: GraphViewProps) {
     };
   }, [p.svgRef]);
 
-  const fit = useMemo(
-    () => () => {
+  const J = p.journey ?? null;
+  const totalW = J ? J.totalWidth : p.layout.width;
+  const totalH = J ? J.totalHeight : p.layout.height;
+  const focus = useMemo(
+    () => (r: { x: number; y: number; w: number; h: number }, maxK = 1) => {
       const svgEl = p.svgRef.current;
       if (!svgEl || !zoomRef.current) return;
       const { width, height } = svgEl.getBoundingClientRect();
-      const lw = Math.max(1, p.layout.width);
-      const lh = Math.max(1, p.layout.height);
-      const k = Math.min(1, 0.9 * Math.min(width / lw, height / lh));
+      const lw = Math.max(1, r.w);
+      const lh = Math.max(1, r.h);
+      const k = Math.min(maxK, 0.9 * Math.min(width / lw, height / lh));
       d3.select(svgEl)
         .transition()
         .duration(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 250)
-        .call(zoomRef.current.transform, d3.zoomIdentity.translate((width - lw * k) / 2, (height - lh * k) / 2).scale(k));
+        .call(
+          zoomRef.current.transform,
+          d3.zoomIdentity.translate((width - lw * k) / 2 - r.x * k, (height - lh * k) / 2 - r.y * k).scale(k),
+        );
     },
-    [p.layout, p.svgRef],
+    [p.svgRef],
+  );
+  const fit = useMemo(() => () => focus({ x: 0, y: 0, w: totalW, h: totalH }), [focus, totalW, totalH]);
+  const fitJourney = useMemo(
+    () => () => (J ? focus({ x: 0, y: 0, w: J.width, h: J.height }) : fit()),
+    [focus, fit, J],
   );
 
   useEffect(() => {
-    fit();
-  }, [fit]);
+    if (J) fitJourney();
+    else fit();
+  }, [p.layout, J]);
 
   useEffect(() => {
     if (!p.controlsRef) return;
     const by = (f: number) => () =>
       zoomRef.current && d3.select(p.svgRef.current!).transition().duration(150).call(zoomRef.current.scaleBy, f);
-    p.controlsRef.current = { zoomIn: by(1.5), zoomOut: by(1 / 1.5), fit };
-  }, [fit, p.controlsRef, p.svgRef]);
+    p.controlsRef.current = { zoomIn: by(1.5), zoomOut: by(1 / 1.5), fit, fitJourney, focus };
+  }, [fit, fitJourney, focus, p.controlsRef, p.svgRef]);
 
   const dim = p.highlightNodes !== null;
   const label = new Map(p.projection.nodes.map((n) => [n.id, n.label]));
@@ -87,6 +108,8 @@ export function GraphView(p: GraphViewProps) {
   return (
     <svg ref={p.svgRef} className="graph" role="img" aria-label="Lineage graph" onClick={() => p.onSelect(null)}>
       <g ref={gRef}>
+        {J && <JourneyStrip {...p} journey={J} />}
+        <g className={J ? "overview context-dim" : "overview"} transform={J ? `translate(0,${J.offsetY})` : undefined}>
         <g className="edges">
           {edges.map((e) => {
             const r = routes.get(e.id);
@@ -167,7 +190,72 @@ export function GraphView(p: GraphViewProps) {
             );
           })}
         </g>
+        </g>
+        {J && (
+          <g className="journey-arcs">
+            {J.arcs.map((a) => (
+              <g key={a.id} className={`arc arc-${a.kind}`}>
+                <path className="arc-line" d={a.d} />
+                <path className="arc-arrow" d={a.arrow} />
+              </g>
+            ))}
+          </g>
+        )}
       </g>
     </svg>
+  );
+}
+
+function JourneyStrip(p: GraphViewProps & { journey: JourneyLayout }) {
+  const J = p.journey;
+  const t = p.theme;
+  const step = p.journeyStep ?? null;
+  const layerOf = new Map(J.nodes.map((n) => [n.id, n.layer]));
+  const shown = (id: string) => step === null || layerOf.get(id)! <= step;
+  const maxChars = Math.floor((t.journeyNodeWidth - t.boxPadX / 2) / t.charWidth);
+  return (
+    <g className="journey">
+      <rect className="journey-bg" x={0} y={0} width={J.width} height={J.height} rx={t.groupRadius} />
+      <g className="edges">
+        {J.edges.map((e) => {
+          const on = shown(e.source) && shown(e.target);
+          const cls = ["jedge", `jedge-${e.kind}`, e.back && "back", !on && "pending"];
+          return (
+            <g key={e.key} className={cls.filter(Boolean).join(" ")}>
+              <path className="edge-line" d={e.d} strokeWidth={e.width} />
+              <path className="edge-arrow" d={e.arrow} />
+            </g>
+          );
+        })}
+      </g>
+      <g className="nodes">
+        {J.nodes.map((n) => {
+          const id = JOURNEY_PREFIX + n.id;
+          const fill = aggregateColor([n.id], p.colors);
+          const name = p.labelOf?.get(n.id) ?? n.id;
+          const sel = p.selected === id;
+          const role = J.starts.includes(n.id) ? "start" : J.ends.includes(n.id) ? "end" : "";
+          const cls = ["node", "jnode", role && `jnode-${role}`, sel && "selected", step !== null && n.layer === step && "current", !shown(n.id) && "pending"];
+          return (
+            <g
+              key={id}
+              className={cls.filter(Boolean).join(" ")}
+              transform={`translate(${n.x},${n.y})`}
+              tabIndex={0}
+              role="button"
+              aria-label={`journey step ${n.layer + 1}: ${name}`}
+              onClick={(ev) => (ev.stopPropagation(), p.onSelect(id))}
+              onKeyDown={(ev) => ev.key === "Enter" && p.onSelect(id)}
+            >
+              <title>{name}</title>
+              <rect width={n.w} height={n.h} rx={t.nodeRadius} fill={fill} />
+              <text x={n.w / 2} y={n.h / 2} textAnchor="middle" dominantBaseline="central" fill={textColor(fill)}>
+                {name.length > maxChars ? name.slice(0, maxChars - 1) + "…" : name}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    </g>
   );
 }
