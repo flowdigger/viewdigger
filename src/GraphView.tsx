@@ -80,6 +80,19 @@ export function GraphView(p: GraphViewProps) {
     .x((d) => d.x)
     .y((d) => d.y);
   const dim = p.highlightNodes !== null;
+  const ids = new Set(p.projection.edges.map((e) => e.id));
+  const label = new Map(p.projection.nodes.map((n) => [n.id, n.label]));
+  /** Antiparallel pairs are shifted apart perpendicular to their direction so both stay visible. */
+  const shifted = (e: { id: string; source: string; target: string }, pts: { x: number; y: number }[]) => {
+    if (!ids.has(`${e.target}>${e.source}`)) return pts;
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const k = 5;
+    const dx = (-(b.y - a.y) / len) * k;
+    const dy = ((b.x - a.x) / len) * k;
+    return pts.map((q) => ({ x: q.x + dx, y: q.y + dy }));
+  };
 
   return (
     <svg ref={p.svgRef} className="graph" role="img" aria-label="Lineage graph" onClick={() => p.onSelect(null)}>
@@ -93,13 +106,14 @@ export function GraphView(p: GraphViewProps) {
           {p.projection.edges.map((e) => {
             const l = edgeLayout.get(e.id);
             if (!l || l.points.length < 2) return null;
+            const pts = shifted(e, l.points);
             const hi = p.highlightEdges?.has(e.id);
             const sel = p.selected === e.id;
             const back = l.back;
             return (
               <g key={e.id} opacity={dim && !hi && !sel ? 0.08 : 1}>
                 <path
-                  d={line(l.points) ?? ""}
+                  d={line(pts) ?? ""}
                   fill="none"
                   stroke={sel ? "#000" : hi ? "#222" : "#99a"}
                   strokeWidth={(back ? 1 : Math.min(6, 1 + Math.log2(e.supportCount))) * (sel ? 1.5 : 1)}
@@ -107,13 +121,13 @@ export function GraphView(p: GraphViewProps) {
                   markerEnd="url(#arrow)"
                 />
                 <path
-                  d={line(l.points) ?? ""}
+                  d={line(pts) ?? ""}
                   fill="none"
                   stroke="transparent"
                   strokeWidth={10}
                   tabIndex={0}
                   role="button"
-                  aria-label={`${e.source} to ${e.target}, ${e.supportCount} supports`}
+                  aria-label={`${label.get(e.source)} to ${label.get(e.target)}, ${e.edgeCount} edges, ${e.supportCount} supports`}
                   onClick={(ev) => (ev.stopPropagation(), p.onSelect(e.id))}
                   onKeyDown={(ev) => ev.key === "Enter" && p.onSelect(e.id)}
                 />

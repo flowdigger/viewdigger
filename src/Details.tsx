@@ -41,7 +41,7 @@ export function Details(p: DetailsProps) {
     return (
       <aside className="details">
         <h3>Edge</h3>
-        <p>{edge.source} → {edge.target}</p>
+        <p>{projection.nodes.find((n) => n.id === edge.source)?.label} → {projection.nodes.find((n) => n.id === edge.target)?.label}</p>
         <p>{edge.edgeCount} underlying edges · {edge.supportCount} supports</p>
         {edge.underlying.slice(0, MAX).map((k) => {
           const [s, t] = k.split(">");

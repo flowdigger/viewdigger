@@ -36,45 +36,70 @@ export function signature(p: Projection): string {
 }
 
 /**
- * DFS from inputs; reverse postorder gives a node order in which exactly the
- * cycle-closing (back) edges point backwards.
+ * Weighted feedback-arc-set heuristic (Eades-Lin-Smyth): returns a node order whose
+ * backward edges (the cycle-closing "back" edges) carry as little flow (supportCount)
+ * as possible, so the dominant direction of a cycle stays forward.
  */
 export function orderAndBackEdges(p: Projection) {
-  const out = new Map<string, string[]>();
-  const hasIn = new Set<string>();
-  for (const n of p.nodes) out.set(n.id, []);
+  const outE = new Map<string, { to: string; w: number }[]>();
+  const inE = new Map<string, { from: string; w: number }[]>();
+  for (const n of p.nodes) (outE.set(n.id, []), inE.set(n.id, []));
   for (const e of p.edges) {
-    out.get(e.source)!.push(e.target);
-    hasIn.add(e.target);
+    const w = Math.max(1, e.supportCount);
+    outE.get(e.source)!.push({ to: e.target, w });
+    inE.get(e.target)!.push({ from: e.source, w });
   }
-  for (const l of out.values()) l.sort();
-  const rank = (g: string) => (g === "raw-input" ? 0 : g === "reference-input" ? 1 : 2);
-  const starts = [...p.nodes]
-    .sort((a, b) => Number(hasIn.has(a.id)) - Number(hasIn.has(b.id)) || rank(a.group) - rank(b.group) || a.id.localeCompare(b.id))
-    .map((n) => n.id);
-  const state = new Map<string, 1 | 2>();
-  const post: string[] = [];
-  for (const root of starts) {
-    if (state.has(root)) continue;
-    state.set(root, 1);
-    const work = [{ v: root, i: 0 }];
-    while (work.length) {
-      const f = work[work.length - 1];
-      const nb = out.get(f.v)!;
-      if (f.i < nb.length) {
-        const w = nb[f.i++];
-        if (!state.has(w)) {
-          state.set(w, 1);
-          work.push({ v: w, i: 0 });
-        }
-      } else {
-        state.set(f.v, 2);
-        post.push(f.v);
-        work.pop();
+  const outW = new Map<string, number>();
+  const inW = new Map<string, number>();
+  for (const n of p.nodes) {
+    outW.set(n.id, outE.get(n.id)!.reduce((a, x) => a + x.w, 0));
+    inW.set(n.id, inE.get(n.id)!.reduce((a, x) => a + x.w, 0));
+  }
+  const rank = (g: string) => (g === "reference-input" ? 0 : g === "raw-input" ? 1 : g === "intermediate" ? 2 : 3);
+  const nodes = [...p.nodes].sort((a, b) => rank(a.group) - rank(b.group) || a.id.localeCompare(b.id));
+  const remaining = new Set(nodes.map((n) => n.id));
+  const head: string[] = [];
+  const tail: string[] = [];
+  const remove = (id: string) => {
+    remaining.delete(id);
+    for (const x of outE.get(id)!) inW.set(x.to, inW.get(x.to)! - x.w);
+    for (const x of inE.get(id)!) outW.set(x.from, outW.get(x.from)! - x.w);
+  };
+  while (remaining.size) {
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const n of nodes) {
+        if (!remaining.has(n.id)) continue;
+        if (outW.get(n.id) === 0) (tail.push(n.id), remove(n.id), (moved = true));
+        else if (inW.get(n.id) === 0) (head.push(n.id), remove(n.id), (moved = true));
+      }
+    }
+    let best: string | undefined;
+    let bestDelta = -Infinity;
+    for (const n of nodes) {
+      if (!remaining.has(n.id)) continue;
+      const d = outW.get(n.id)! - inW.get(n.id)!;
+      if (d > bestDelta) (best = n.id, (bestDelta = d));
+    }
+    if (best !== undefined) (head.push(best), remove(best));
+  }
+  const order = [...head, ...tail.reverse()];
+  // Adjacent-swap refinement: swap neighbours when the edge between them is heavier backwards.
+  const weight = new Map<string, number>();
+  for (const e of p.edges) weight.set(`${e.source}>${e.target}`, Math.max(1, e.supportCount));
+  for (let pass = 0, changed = true; changed && pass < 100; pass++) {
+    changed = false;
+    for (let i = 0; i + 1 < order.length; i++) {
+      const u = order[i];
+      const v = order[i + 1];
+      if ((weight.get(`${v}>${u}`) ?? 0) > (weight.get(`${u}>${v}`) ?? 0)) {
+        order[i] = v;
+        order[i + 1] = u;
+        changed = true;
       }
     }
   }
-  const order = post.reverse();
   const pos = new Map(order.map((id, i) => [id, i]));
   const back = new Set(p.edges.filter((e) => pos.get(e.source)! >= pos.get(e.target)!).map((e) => e.id));
   return { order, back };
@@ -125,6 +150,8 @@ export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
       "org.eclipse.elk.algorithm": "layered",
       "org.eclipse.elk.direction": "RIGHT",
       "org.eclipse.elk.randomSeed": "1",
+      "org.eclipse.elk.separateConnectedComponents": "true",
+      "org.eclipse.elk.spacing.componentComponent": "30",
       "org.eclipse.elk.spacing.nodeNode": "12",
       "org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers": "80",
       "org.eclipse.elk.layered.cycleBreaking.strategy": "MODEL_ORDER",
@@ -145,7 +172,7 @@ export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
       };
     }),
   });
-  return {
+  return stackComponents(p, {
     engine: "elk",
     width: g.width ?? 0,
     height: g.height ?? 0,
@@ -155,7 +182,52 @@ export async function elkLayout(p: Projection, elk: ElkLike): Promise<Layout> {
       const pts = s ? [s.startPoint, ...(s.bendPoints ?? []), s.endPoint] : [];
       return { id: e.id, points: pts, back: back.has(e.id) };
     }),
+  });
+}
+
+/** Re-places disjoint (weakly connected) components in one column, largest first. */
+export function stackComponents(p: Projection, l: Layout, gap = 40): Layout {
+  const parent = new Map(p.nodes.map((n) => [n.id, n.id]));
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(x, r);
+    return r;
   };
+  for (const e of p.edges) parent.set(find(e.source), find(e.target));
+  const comps = new Map<string, { nodes: PlacedNode[]; minX: number; minY: number; maxX: number; maxY: number }>();
+  for (const n of l.nodes) {
+    const r = find(n.id);
+    const c = comps.get(r) ?? { nodes: [], minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    c.nodes.push(n);
+    c.minX = Math.min(c.minX, n.x);
+    c.minY = Math.min(c.minY, n.y);
+    c.maxX = Math.max(c.maxX, n.x + n.w);
+    c.maxY = Math.max(c.maxY, n.y + n.h);
+    comps.set(r, c);
+  }
+  if (comps.size <= 1) return l;
+  const shift = new Map<string, { dx: number; dy: number }>();
+  const ordered = [...comps.entries()].sort(
+    (a, b) => b[1].nodes.length - a[1].nodes.length || a[0].localeCompare(b[0]),
+  );
+  let y = 0;
+  let width = 0;
+  for (const [r, c] of ordered) {
+    shift.set(r, { dx: -c.minX, dy: y - c.minY });
+    y += c.maxY - c.minY + gap;
+    width = Math.max(width, c.maxX - c.minX);
+  }
+  const src = new Map(p.edges.map((e) => [e.id, e.source]));
+  const nodes = l.nodes.map((n) => {
+    const s = shift.get(find(n.id))!;
+    return { ...n, x: n.x + s.dx, y: n.y + s.dy };
+  });
+  const edges = l.edges.map((e) => {
+    const s = shift.get(find(src.get(e.id)!))!;
+    return { ...e, points: e.points.map((q) => ({ x: q.x + s.dx, y: q.y + s.dy })) };
+  });
+  return { ...l, nodes, edges, width, height: y - gap };
 }
 
 /** Deterministic fallback: columns by BFS-free role/group, evenly stacked. */

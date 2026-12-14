@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import ELK from "elkjs/lib/elk.bundled.js";
 import { describe, expect, it } from "vitest";
 import { blend, hexToOklab, oklabToHex, ROLE_COLORS } from "../src/color";
-import { forceLayout, layoutProjection, orderAndBackEdges } from "../src/layout";
+import { forceLayout, layoutProjection, orderAndBackEdges, stackComponents } from "../src/layout";
 import { parseNavigationGraph } from "../src/model";
 import { buildModel, project } from "../src/projection";
 
@@ -49,6 +49,45 @@ describe.skipIf(!existsSync(REAL))("layout on real data", () => {
     expect(l.edges.filter((e) => e.back).length).toBe(back.size);
     expect(orderAndBackEdges(project(m, open)).back.size).toBe(0);
   }, 120000);
+
+  it("stacks disjoint components vertically without overlap", () => {
+    const p = {
+      nodes: ["a", "b", "c", "d", "e"].map((id) => ({ id, kind: "node" as const, label: id, group: "intermediate" as const, members: [id] })),
+      edges: [
+        { id: "a>b", source: "a", target: "b", edgeCount: 1, supportCount: 1, underlying: [] },
+        { id: "c>d", source: "c", target: "d", edgeCount: 1, supportCount: 1, underlying: [] },
+      ],
+      internalEdges: 0,
+    };
+    const box = (id: string, x: number, y: number) => ({ id, x, y, w: 10, h: 10 });
+    const l = stackComponents(p, {
+      engine: "elk",
+      width: 0,
+      height: 0,
+      nodes: [box("a", 5, 7), box("b", 30, 7), box("c", 100, 0), box("d", 130, 0), box("e", 200, 50)],
+      edges: [
+        { id: "a>b", points: [{ x: 15, y: 12 }, { x: 30, y: 12 }] },
+        { id: "c>d", points: [{ x: 110, y: 5 }, { x: 130, y: 5 }] },
+      ],
+    });
+    const y = (id: string) => l.nodes.find((n) => n.id === id)!;
+    expect(l.nodes.every((n) => n.x >= 0)).toBe(true);
+    expect(y("c").y).toBeGreaterThanOrEqual(y("a").y + 10);
+    expect(y("e").y).toBeGreaterThanOrEqual(y("c").y + 10);
+    expect(l.edges[0].points[0].y).toBe(y("a").y + 5);
+    expect(l.edges[1].points[0].x).toBe(10);
+  });
+
+  it("keeps the dominant raw/reference direction forward when collapsed", () => {
+    const p = project(m, { groups: new Set(), sccs: new Set() });
+    const refRaw = p.edges.find((e) => e.id === "group:reference-input>group:raw-input")!;
+    const rawRef = p.edges.find((e) => e.id === "group:raw-input>group:reference-input")!;
+    expect(refRaw.edgeCount).toBe(14);
+    expect(rawRef.edgeCount).toBe(3);
+    const { back } = orderAndBackEdges(p);
+    expect(back.has(refRaw.id)).toBe(false);
+    expect(back.has(rawRef.id)).toBe(true);
+  });
 
   it("fallback layout places all nodes", () => {
     const p = project(m, open);
