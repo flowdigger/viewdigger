@@ -112,6 +112,17 @@ export interface Expansion {
   sccs: Set<string>;
 }
 
+export interface Procedure {
+  name: string;
+  /** Tables the procedure reads (edge sources), sorted by id. */
+  reads: string[];
+  /** Tables the procedure writes (edge targets), sorted by id. */
+  writes: string[];
+}
+
+/** Procedure name is the 4th segment of a support id (`stitched|sql|<schema>|<proc>|<op>|<src>|<tgt>`). */
+export const procedureOf = (supportId: string): string | undefined => supportId.split("|")[3] || undefined;
+
 export interface Model {
   graph: NavGraph;
   labelOf: Map<string, string>;
@@ -122,6 +133,7 @@ export interface Model {
   out: Map<string, string[]>;
   inn: Map<string, string[]>;
   supportsByEdge: Map<string, Support[]>;
+  procedures: Map<string, Procedure>;
 }
 
 export const edgeKey = (s: string, t: string) => `${s}>${t}`;
@@ -153,7 +165,20 @@ export function buildModel(graph: NavGraph): Model {
     supportsByEdge.set(edgeKey(e.source, e.target), e.support);
   }
   const labelOf = new Map(graph.nodes.map((n) => [n.id, n.label]));
-  return { graph, labelOf, sccs, sccOf, groupOf, sideOf, out, inn, supportsByEdge };
+  const reads = new Map<string, Set<string>>();
+  const writes = new Map<string, Set<string>>();
+  for (const e of graph.edges)
+    for (const s of e.support) {
+      const p = procedureOf(s.id);
+      if (!p) continue;
+      if (!reads.has(p)) (reads.set(p, new Set()), writes.set(p, new Set()));
+      reads.get(p)!.add(e.source);
+      writes.get(p)!.add(e.target);
+    }
+  const procedures = new Map<string, Procedure>(
+    [...reads.keys()].sort().map((name) => [name, { name, reads: [...reads.get(name)!].sort(), writes: [...writes.get(name)!].sort() }]),
+  );
+  return { graph, labelOf, sccs, sccOf, groupOf, sideOf, out, inn, supportsByEdge, procedures };
 }
 
 export function project(m: Model, exp: Expansion): Projection {

@@ -6,6 +6,8 @@ export interface JourneyPick {
   setStart(id: string): void;
   addStart(id: string): void;
   addEnd(id: string): void;
+  /** Replaces the journey: starts = tables the procedure reads, ends = tables it writes. */
+  setProcedure(name: string): void;
 }
 
 /** Start / end buttons for one underlying node. */
@@ -22,6 +24,14 @@ export function NodeSearch({ model, pick, onFocus }: { model: Model; pick: Journ
   const [q, setQ] = useState("");
   const shift = useRef(false);
   const done = () => { if (!shift.current) setQ(""); };
+  const procHits = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    if (s.length < 2) return [];
+    return [...model.procedures.values()]
+      .filter((x) => x.name.toLowerCase().includes(s))
+      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(s)) - Number(!b.name.toLowerCase().startsWith(s)) || a.name.localeCompare(b.name))
+      .slice(0, 10);
+  }, [q, model]);
   const hits = useMemo(() => {
     const s = q.trim().toLowerCase();
     if (s.length < 2) return [];
@@ -40,8 +50,16 @@ export function NodeSearch({ model, pick, onFocus }: { model: Model; pick: Journ
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => e.key === "Escape" && setQ("")}
       />
-      {hits.length > 0 && (
+      {(hits.length > 0 || procHits.length > 0) && (
         <ul role="listbox">
+          {procHits.map((x) => (
+            <li key={`proc:${x.name}`} className="proc">
+              <span title={`${x.reads.length} read · ${x.writes.length} written`} onClick={() => (pick.setProcedure(x.name), setQ(""))}>
+                <em>proc</em> {x.name} <small>{x.reads.length}→{x.writes.length}</small>
+              </span>
+              <button title="Start = tables read, End = tables written" onClick={() => (pick.setProcedure(x.name), setQ(""))}>Journey</button>
+            </li>
+          ))}
           {hits.map((n) => (
             <li key={n.id} onClickCapture={(e) => { shift.current = e.shiftKey; }}>
               <span title={n.qualifiedName} onClick={() => (onFocus(n.id), setQ(""))}>{n.label}</span>
@@ -49,6 +67,7 @@ export function NodeSearch({ model, pick, onFocus }: { model: Model; pick: Journ
                 setStart: (x) => (pick.setStart(x), done()),
                 addStart: (x) => (pick.addStart(x), done()),
                 addEnd: (x) => (pick.addEnd(x), done()),
+                setProcedure: pick.setProcedure,
               }} />
             </li>
           ))}

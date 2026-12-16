@@ -134,6 +134,15 @@ export function App() {
   const pick: JourneyPick = {
     setStart: (id) => (setStarts([id]), setDetours([]), resetPlay()),
     addStart: (id) => (setStarts((xs) => uniq(xs, id)), resetPlay()),
+    setProcedure: (name) => {
+      const proc = data?.procedures.get(name);
+      if (!proc) return;
+      setStarts(proc.reads);
+      setEnds(proc.writes);
+      setDetours([]);
+      setError(null);
+      resetPlay();
+    },
     addEnd: (id) => {
       if (!starts.length) return setError("Pick a start first (Start), then add ends.");
       setEnds((xs) => uniq(xs, id));

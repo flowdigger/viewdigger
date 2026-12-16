@@ -72,3 +72,22 @@ describe.skipIf(!existsSync(REAL))("real navigation json", () => {
     expect(r.downstream.size).toBeGreaterThan(1);
   });
 });
+
+describe("procedures", () => {
+  it("derives reads and writes from support ids", () => {
+    const sup = (id: string) => ({ id, kind: "dataflow", status: "PROVEN", operation: "insert", derived: false, source: "", target: "", evidence: [] });
+    const t = (n: string) => `urn:fd:table:vortex:dsa:${n}`;
+    const g = parseNavigationGraph({
+      version: 1, flow: "f", snapshotId: "s", evidenceFormat: "sql-lines-v1", cyclePolicy: "x", cycles: [],
+      nodes: ["a", "b", "c"].map((n) => ({ id: t(n) })),
+      edges: [
+        { source: t("a"), target: t("b"), support: [sup("stitched|sql|dsa|p1|insert|a|b")] },
+        { source: t("b"), target: t("c"), support: [sup("stitched|sql|dsa|p1|insert|b|c"), sup("stitched|sql|dsa|p2|insert|b|c")] },
+      ],
+    });
+    const p = buildModel(g).procedures;
+    expect([...p.keys()]).toEqual(["p1", "p2"]);
+    expect(p.get("p1")).toEqual({ name: "p1", reads: [t("a"), t("b")], writes: [t("b"), t("c")] });
+    expect(p.get("p2")!.reads).toEqual([t("b")]);
+  });
+});
