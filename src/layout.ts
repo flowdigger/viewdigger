@@ -22,6 +22,8 @@ export interface Layout {
   engine: "elk" | "force";
 }
 
+const ELK_TIMEOUT_MS = 20000;
+
 export interface ElkLike {
   layout(graph: any): Promise<any>;
 }
@@ -147,7 +149,15 @@ export async function layoutProjection(p: Projection, elk: ElkLike, theme: Theme
   if (hit) return hit;
   let result: Layout;
   try {
-    result = await elkLayout(p, elk, theme);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error("ELK layout timed out")), ELK_TIMEOUT_MS);
+    });
+    try {
+      result = await Promise.race([elkLayout(p, elk, theme), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     result = forceLayout(p, theme);
   }
