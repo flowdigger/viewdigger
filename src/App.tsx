@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DataFormatError, parseNavigationGraph } from "./model";
 import { buildModel, GROUP_LABEL, GROUP_ORDER, project, reachability, type Expansion } from "./projection";
 import { aggregateColor, nodeColors, ROLE_COLORS } from "./color";
-import ELK from "elkjs/lib/elk-api";
-import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
+import ELK from "elkjs/lib/elk.bundled.js";
 import { layoutProjection, type Layout } from "./layout";
 import { GraphView, type ViewControls } from "./GraphView";
 import { readTheme } from "./theme";
@@ -61,7 +60,7 @@ export function App() {
   useEffect(() => {
     if (!projection) return;
     if (!elkRef.current)
-      elkRef.current = new ELK({ workerUrl: elkWorkerUrl });
+      elkRef.current = new ELK();
     const mine = ++seq.current;
     setBusy(true);
     layoutProjection(projection, elkRef.current, theme)
